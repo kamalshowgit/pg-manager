@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "PG Manager Pro",
+    "slug": "pg-manager-pro",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "assetBundlePatterns": ["android-build/app/assets/index.html"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.goprotoz.pgmanager"
+    },
+    "android": {
+      "package": "com.goprotoz.pgmanager",
+      "adaptiveIcon": {
+        "foregroundImage": "./android-build/app/res/mipmap/ic_launcher.png",
+        "backgroundColor": "#0C6B58"
+      }
+    }
+  }
+}
