@@ -5,16 +5,26 @@
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "assetBundlePatterns": ["android-build/app/assets/index.html"],
+    "assetBundlePatterns": [
+      "android-build/app/assets/index.html"
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.goprotoz.pgmanager"
+      "bundleIdentifier": "com.goprotoz.pgmanager",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.goprotoz.pgmanager",
       "adaptiveIcon": {
         "foregroundImage": "./android-build/app/res/mipmap/ic_launcher.png",
         "backgroundColor": "#0C6B58"
+      }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "9173dfbf-1b12-4b7e-901a-5d89cafc8eb6"
       }
     }
   }

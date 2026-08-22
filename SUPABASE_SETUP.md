@@ -12,6 +12,15 @@ Never put the `service_role` key in this app or in `.env` files used by Expo.
 ## 2. Create the database
 
 Open **Supabase Dashboard > SQL Editor**, paste `supabase/schema.sql`, and run it.
+Run the complete file in one go, including the final `notify pgrst, 'reload schema'` statement. If you previously ran an older version, run this updated file again so the RPC is registered and PostgREST refreshes its schema cache.
+
+The final query in the file should return one row whose arguments are:
+
+```text
+property_name text, property_address text, property_city text
+```
+
+If the app still reports `Could not find the function public.create_property(...)`, wait a few seconds after the SQL succeeds, reload the Expo app, and confirm that the final verification query returned the function.
 
 The schema currently provides the live foundation for:
 
