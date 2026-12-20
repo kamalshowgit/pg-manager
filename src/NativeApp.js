@@ -180,9 +180,11 @@ function Loading({ label = 'Loading data…' }) {
 }
 
 function AuthScreen() {
-  const [mode, setMode] = useState('signIn');
   const [contact, setContact] = useState('');
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [password, setPassword] = useState('');
+  const [passwordMode, setPasswordMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -197,7 +199,23 @@ function AuthScreen() {
     return { phone: digits.length === 10 ? `+91${digits}` : `+${digits}` };
   }
 
-  async function submit() {
+  function authError(error) {
+    const errorMessage = error instanceof Error ? error.message : '';
+    const normalizedError = errorMessage.toLowerCase();
+    const phoneProviderDisabled = normalizedError.includes('phone_provider_disabled')
+      || (normalizedError.includes('phone')
+        && normalizedError.includes('provider')
+        && normalizedError.includes('disabled'));
+    if (phoneProviderDisabled) {
+      return 'Phone login is not enabled yet. Enable the Phone provider and configure an SMS provider in Supabase.';
+    }
+    if (normalizedError.includes('email not confirmed')) {
+      return 'This account still needs email verification. Use the emailed code, or enable email confirmation-free sign-in in Supabase.';
+    }
+    return errorMessage || 'Unable to authenticate. Check your connection and try again.';
+  }
+
+  async function sendCode() {
     setMessage('');
     const normalizedContact = normalizeContact(contact);
     if (!normalizedContact) {
@@ -211,17 +229,70 @@ function AuthScreen() {
 
     setBusy(true);
     try {
-      const result = mode === 'signUp'
-        ? await supabase.auth.signUp({ ...normalizedContact, password })
-        : await supabase.auth.signInWithPassword({ ...normalizedContact, password });
-
-      if (result.error) throw result.error;
-      if (mode === 'signUp' && !result.data.session) {
-        setMode('signIn');
-        setMessage('Account created. Sign in with your email or phone and password.');
-      }
+      const { error } = await supabase.auth.signInWithOtp({
+        ...normalizedContact,
+        options: { shouldCreateUser: true }
+      });
+      if (error) throw error;
+      setCodeSent(true);
+      setMessage(`Code sent to ${normalizedContact.email || normalizedContact.phone}.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to authenticate. Check your connection and try again.');
+      setMessage(authError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyCode() {
+    setMessage('');
+    const normalizedContact = normalizeContact(contact);
+    if (!normalizedContact) {
+      setMessage('Enter a valid email address or phone number.');
+      setCodeSent(false);
+      return;
+    }
+    const token = code.trim();
+    if (!/^\d{6}$/.test(token)) {
+      setMessage('Enter the 6-digit code you received.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        ...normalizedContact,
+        token,
+        type: normalizedContact.email ? 'email' : 'sms'
+      });
+      if (error) throw error;
+    } catch (error) {
+      setMessage(authError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signInWithPassword() {
+    setMessage('');
+    const normalizedContact = normalizeContact(contact);
+    if (!normalizedContact) {
+      setMessage('Enter a valid email address or phone number.');
+      return;
+    }
+    if (!password) {
+      setMessage('Enter your password.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        ...normalizedContact,
+        password
+      });
+      if (error) throw error;
+    } catch (error) {
+      setMessage(authError(error));
     } finally {
       setBusy(false);
     }
@@ -235,46 +306,71 @@ function AuthScreen() {
           <View style={styles.brandMark}><Text style={styles.brandText}>PG</Text></View>
           <Text style={styles.eyebrow}>PROPERTY OPERATIONS</Text>
           <Text style={styles.title}>PG Manager</Text>
-          <Text style={styles.subtitle}>Sign in or create an account with your email or phone and password.</Text>
+          <Text style={styles.subtitle}>Sign in or create an account with a one-time code sent to your email or phone.</Text>
           <Card style={styles.formCard}>
             <Field
               label="Email or phone"
               placeholder="you@example.com or 9876543210"
               value={contact}
-              onChangeText={(value) => { setContact(value); setMessage(''); }}
+              onChangeText={(value) => {
+                setContact(value);
+                setMessage('');
+                setCodeSent(false);
+                setCode('');
+              }}
               keyboardType="default"
               autoCapitalize="none"
               autoCorrect={false}
               required
             />
-            <Field
-              label="Password"
-              placeholder="At least 6 characters"
-              value={password}
-              onChangeText={(value) => { setPassword(value); setMessage(''); }}
-              secureTextEntry
-              autoCapitalize="none"
-              required
-            />
+            {codeSent && !passwordMode ? (
+              <Field
+                label="6-digit code"
+                placeholder="Enter the code from your message"
+                value={code}
+                onChangeText={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setMessage(''); }}
+                keyboardType="number-pad"
+                autoCapitalize="none"
+                required
+              />
+            ) : null}
+            {passwordMode ? (
+              <Field
+                label="Password"
+                placeholder="Your password"
+                value={password}
+                onChangeText={(value) => { setPassword(value); setMessage(''); }}
+                secureTextEntry
+                autoCapitalize="none"
+                required
+              />
+            ) : null}
             <Notice
               message={message}
-              tone={message.startsWith('Account created') ? 'success' : 'error'}
+              tone={message.startsWith('Code sent') ? 'success' : 'error'}
             />
             <Button
-              title={busy ? 'Please wait…' : mode === 'signUp' ? 'Create account' : 'Sign in'}
-              onPress={submit}
+              title={busy ? 'Please wait…' : passwordMode ? 'Sign in with password' : codeSent ? 'Verify code' : 'Send sign-in code'}
+              onPress={passwordMode ? signInWithPassword : codeSent ? verifyCode : sendCode}
               disabled={busy}
             />
+            {!passwordMode && codeSent ? (
+              <Button title="Resend code" onPress={sendCode} secondary disabled={busy} />
+            ) : null}
           </Card>
-          <Text style={styles.caption}>Use the same email or phone number and password for every sign-in.</Text>
+          <Text style={styles.caption}>First-time users are registered after verifying their code.</Text>
           <Pressable
             accessibilityRole="button"
             disabled={busy}
-            onPress={() => { setMode(mode === 'signUp' ? 'signIn' : 'signUp'); setMessage(''); }}
+            onPress={() => {
+              setPasswordMode(!passwordMode);
+              setCodeSent(false);
+              setCode('');
+              setPassword('');
+              setMessage('');
+            }}
           >
-            <Text style={styles.link}>
-              {mode === 'signUp' ? 'Already have an account? Sign in' : 'New here? Create an account'}
-            </Text>
+            <Text style={styles.link}>{passwordMode ? 'Use a one-time code instead' : 'Use password instead'}</Text>
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
