@@ -1,48 +1,85 @@
 # Supabase setup
 
-## 1. Create local configuration
+## 1. Configure email password sign-in
 
-Copy `.env.example` to `.env` and fill in the values from **Supabase Dashboard > Project Settings > API**:
+Create an account or sign in with an email address and password. Email confirmation is required by the current Supabase project; the app can resend the confirmation email from the sign-in screen.
 
-- `EXPO_PUBLIC_SUPABASE_URL`: project URL
-- `EXPO_PUBLIC_SUPABASE_ANON_KEY`: anon/public key
+In **Supabase Dashboard > Authentication > Sign In / Providers**:
 
-Never put the `service_role` key in this app or in `.env` files used by Expo.
+- Enable the Email provider. Phone sign-in is not enabled for this project and is not offered in the app.
+- For production, configure a custom SMTP provider so confirmation emails reach users. Supabase's default email service is rate-limited and intended for testing.
+- To allow immediate signup during private testing, you may disable email confirmations. This lets unverified addresses register, so do not use it as a production substitute for working email delivery.
 
-## 2. Create the database
+Invitation codes remain one-time and should be shared securely.
 
-Open **Supabase Dashboard > SQL Editor**, paste `supabase/schema.sql`, and run it.
-Run the complete file in one go, including the final `notify pgrst, 'reload schema'` statement. If you previously ran an older version, run this updated file again so the RPC is registered and PostgREST refreshes its schema cache.
+## 2. Configure the app
 
-The final query in the file should return one row whose arguments are:
+Create a local `.env` file in the project root with values from **Supabase Dashboard > Project Settings > API**:
 
-```text
-property_name text, property_address text, property_city text
+```dotenv
+EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key
 ```
 
-If the app still reports `Could not find the function public.create_property(...)`, wait a few seconds after the SQL succeeds, reload the Expo app, and confirm that the final verification query returned the function.
+Never put the `service_role` key in this app or in an Expo environment file. Restart Expo after changing `.env`.
 
-The schema currently provides the live foundation for:
+## 3. Create the database
 
-- user profiles
-- properties and staff memberships
-- role values for owner, staff, and tenant accounts
-- rooms and beds
-- tenants
-- row-level isolation by property
-- atomic first-property onboarding through `create_property`
+In **Supabase Dashboard > SQL Editor**, run these files in order:
 
-## 3. Run the app
+1. `supabase/schema.sql`
+2. `supabase/migrations/20261220170000_live_property_features.sql`
+
+Run each file once in full. The migration expects the base schema and its `owner`, `manager`, and `tenant` role values. It adds role-aware policies and database operations for invitations, rooms and beds, bookings and move-ins, rent charges and payment review, expenses, maintenance, meals, visitors, inventory, tasks, and notices.
+
+The migration ends by asking PostgREST to reload its schema cache. If an RPC is still reported as missing, wait briefly, reload the app, and verify that both SQL scripts completed without errors.
+
+The current connected project has no public application tables. Apply both scripts before testing property workflows.
+
+## 4. Start with Expo Go
 
 ```bash
-npm install --cache .npm-cache
-npx expo start
+npm install
+npx expo install --check
+npx expo start --lan
 ```
 
-Use Expo Go to scan the QR code, or press `a` for Android and `i` for the iOS simulator.
+Scan the QR code with the current Expo Go app while the phone and development computer are on the same network. Do not start with `--offline`: Expo Go may need the normal online manifest-signing flow. The project targets Expo SDK 58, matching the SDK 58 Expo Go version.
 
-## Current rollout boundary
+If Expo Go times out connecting over Wi-Fi, stop the server and run `npm run start:tunnel`, then scan the new QR code. This uses the ngrok tunnel instead of Expo's account-based signed tunnel. To test in a desktop browser, run `npm run web`.
 
-The Expo app now opens with live Supabase authentication. Owners can create their first property, add rooms, view bed occupancy, add tenants, refresh data, reset a password, and sign out. The original HTML screen set remains in `android-build/app/assets/index.html` as a design/reference artifact and is not the production entry screen.
+## 5. Build and publish with EAS
 
-Before using real operational data, run the schema in Supabase SQL Editor and verify email confirmation settings. The next release slices should add role-aware staff invitations, room-bed management, tenant editing and archiving, audit logs, payments, and bookings with server-side validation and payment webhooks.
+Sign in to the Expo account that owns the project before running EAS commands:
+
+```bash
+npx eas-cli login
+```
+
+In **Expo Dashboard > Project > Environment variables**, add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to both the `preview` and `production` environments. The local `.env` file is not uploaded to EAS builds. These are client-side values; never add a Supabase `service_role` key.
+
+Create an installable Android preview build:
+
+```bash
+npx eas-cli build --profile preview --platform android
+```
+
+Create a production Android app bundle for Google Play:
+
+```bash
+npx eas-cli build --profile production --platform android
+```
+
+After an EAS build with updates enabled has been installed, publish JavaScript changes to the production channel with:
+
+```bash
+npx eas-cli update --channel production --environment production --message "App update"
+```
+
+Store release and submission still require the appropriate Google Play account and credentials. Expo Go is for development; it does not install a standalone production app.
+
+## App scope
+
+The Expo entry point is a native React Native app; `PG-Connect-App.html` is retained only as a feature reference and is not rendered or bundled by the app. Owners and managers can manage property operations; tenants get their own rent, maintenance, meals, visitor, and notice views. Supabase must be configured and both SQL files applied before those live workflows can be tested.
+
+Payment collection, automatic WhatsApp/SMS/email, AI, private document uploads, and legal e-signatures are not configured. Payment entries are manual records or tenant-submitted notices for staff review; the app does not transfer money or claim external actions succeeded.
