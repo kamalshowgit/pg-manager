@@ -1,14 +1,15 @@
 # Supabase setup
 
-## 1. Configure email password sign-in
+## 1. Configure email and phone password sign-in
 
-Create an account or sign in with an email address and password. Email confirmation is required by the current Supabase project; the app can resend the confirmation email from the sign-in screen.
+Create an account or sign in with an email address or phone number and password. The app does not require email or SMS confirmation after signup.
 
 In **Supabase Dashboard > Authentication > Sign In / Providers**:
 
-- Enable the Email provider. Phone sign-in is not enabled for this project and is not offered in the app.
-- For production, configure a custom SMTP provider so confirmation emails reach users. Supabase's default email service is rate-limited and intended for testing.
-- To allow immediate signup during private testing, you may disable email confirmations. This lets unverified addresses register, so do not use it as a production substitute for working email delivery.
+- Enable the Email provider and, if phone signup should be available, the Phone provider.
+- Open **Authentication > Sign In / Providers > Email** and disable **Confirm email**.
+- Open **Authentication > Sign In / Providers > Phone** and disable **Confirm phone** if phone signup will be offered.
+- If a phone provider is enabled, configure an SMS provider such as Twilio. A ten-digit Indian number is normalized to `+91` by the app; users outside India must enter their full international number.
 
 Invitation codes remain one-time and should be shared securely.
 

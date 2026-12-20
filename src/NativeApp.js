@@ -185,13 +185,23 @@ function AuthScreen() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+
+  function normalizeContact(value) {
+    const trimmed = value.trim();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return { email: trimmed.toLowerCase() };
+    }
+
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) return null;
+    return { phone: digits.length === 10 ? `+91${digits}` : `+${digits}` };
+  }
 
   async function submit() {
     setMessage('');
-    const normalizedEmail = contact.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setMessage('Enter a valid email address.');
+    const normalizedContact = normalizeContact(contact);
+    if (!normalizedContact) {
+      setMessage('Enter a valid email address or phone number.');
       return;
     }
     if (password.length < 6) {
@@ -202,43 +212,16 @@ function AuthScreen() {
     setBusy(true);
     try {
       const result = mode === 'signUp'
-        ? await supabase.auth.signUp({ email: normalizedEmail, password })
-        : await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+        ? await supabase.auth.signUp({ ...normalizedContact, password })
+        : await supabase.auth.signInWithPassword({ ...normalizedContact, password });
 
       if (result.error) throw result.error;
       if (mode === 'signUp' && !result.data.session) {
         setMode('signIn');
-        setNeedsConfirmation(true);
-        setMessage('Check your email to confirm your account, then sign in.');
+        setMessage('Account created. Sign in with your email or phone and password.');
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : '';
-      if (errorMessage.toLowerCase().includes('email not confirmed')) {
-        setNeedsConfirmation(true);
-        setMessage('Check your email to confirm your account, then resend the confirmation if needed.');
-      } else {
-        setMessage(errorMessage || 'Unable to authenticate. Check your connection and try again.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function resendConfirmation() {
-    const normalizedEmail = contact.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setMessage('Enter your email address above first.');
-      return;
-    }
-
-    setBusy(true);
-    setMessage('');
-    try {
-      const { error } = await supabase.auth.resend({ type: 'signup', email: normalizedEmail });
-      if (error) throw error;
-      setMessage('Confirmation email sent. Check your inbox and spam folder.');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to resend the confirmation email.');
+      setMessage(error instanceof Error ? error.message : 'Unable to authenticate. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -252,14 +235,14 @@ function AuthScreen() {
           <View style={styles.brandMark}><Text style={styles.brandText}>PG</Text></View>
           <Text style={styles.eyebrow}>PROPERTY OPERATIONS</Text>
           <Text style={styles.title}>PG Manager</Text>
-          <Text style={styles.subtitle}>Sign in or create an account with your email and password.</Text>
+          <Text style={styles.subtitle}>Sign in or create an account with your email or phone and password.</Text>
           <Card style={styles.formCard}>
             <Field
-              label="Email address"
-              placeholder="you@example.com"
+              label="Email or phone"
+              placeholder="you@example.com or 9876543210"
               value={contact}
-              onChangeText={(value) => { setContact(value); setMessage(''); setNeedsConfirmation(false); }}
-              keyboardType="email-address"
+              onChangeText={(value) => { setContact(value); setMessage(''); }}
+              keyboardType="default"
               autoCapitalize="none"
               autoCorrect={false}
               required
@@ -275,27 +258,19 @@ function AuthScreen() {
             />
             <Notice
               message={message}
-              tone={message.startsWith('Check your email') || message.startsWith('Confirmation email sent') ? 'success' : 'error'}
+              tone={message.startsWith('Account created') ? 'success' : 'error'}
             />
             <Button
               title={busy ? 'Please wait…' : mode === 'signUp' ? 'Create account' : 'Sign in'}
               onPress={submit}
               disabled={busy}
             />
-            {needsConfirmation && mode === 'signIn' ? (
-              <Button
-                title="Resend confirmation email"
-                onPress={resendConfirmation}
-                secondary
-                disabled={busy}
-              />
-            ) : null}
           </Card>
-          <Text style={styles.caption}>New accounts need email confirmation before you can sign in.</Text>
+          <Text style={styles.caption}>Use the same email or phone number and password for every sign-in.</Text>
           <Pressable
             accessibilityRole="button"
             disabled={busy}
-            onPress={() => { setMode(mode === 'signUp' ? 'signIn' : 'signUp'); setMessage(''); setNeedsConfirmation(false); }}
+            onPress={() => { setMode(mode === 'signUp' ? 'signIn' : 'signUp'); setMessage(''); }}
           >
             <Text style={styles.link}>
               {mode === 'signUp' ? 'Already have an account? Sign in' : 'New here? Create an account'}
