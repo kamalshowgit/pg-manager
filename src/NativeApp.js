@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   RefreshControl,
@@ -179,12 +180,11 @@ function Loading({ label = 'Loading data…' }) {
   );
 }
 
-function AuthScreen() {
+function AuthScreen({ onPasswordResetPending }) {
+  const [mode, setMode] = useState('signIn');
   const [contact, setContact] = useState('');
   const [code, setCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
   const [password, setPassword] = useState('');
-  const [passwordMode, setPasswordMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -203,19 +203,17 @@ function AuthScreen() {
     const errorMessage = error instanceof Error ? error.message : '';
     const normalizedError = errorMessage.toLowerCase();
     const phoneProviderDisabled = normalizedError.includes('phone_provider_disabled')
-      || (normalizedError.includes('phone')
-        && normalizedError.includes('provider')
-        && normalizedError.includes('disabled'));
+      || (normalizedError.includes('phone') && normalizedError.includes('provider') && normalizedError.includes('disabled'));
     if (phoneProviderDisabled) {
       return 'Phone login is not enabled yet. Enable the Phone provider and configure an SMS provider in Supabase.';
     }
     if (normalizedError.includes('email not confirmed')) {
-      return 'This account still needs email verification. Use the emailed code, or enable email confirmation-free sign-in in Supabase.';
+      return 'This account still needs email verification. Confirm the email first, or disable email confirmation in Supabase.';
     }
     return errorMessage || 'Unable to authenticate. Check your connection and try again.';
   }
 
-  async function sendCode() {
+  async function submitPassword() {
     setMessage('');
     const normalizedContact = normalizeContact(contact);
     if (!normalizedContact) {
@@ -223,19 +221,20 @@ function AuthScreen() {
       return;
     }
     if (password.length < 6) {
-      setMessage('Enter a password with at least 6 characters.');
+      setMessage('Use a password with at least 6 characters.');
       return;
     }
 
     setBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        ...normalizedContact,
-        options: { shouldCreateUser: true }
-      });
+      const { data, error } = mode === 'signUp'
+        ? await supabase.auth.signUp({ ...normalizedContact, password })
+        : await supabase.auth.signInWithPassword({ ...normalizedContact, password });
       if (error) throw error;
-      setCodeSent(true);
-      setMessage(`Code sent to ${normalizedContact.email || normalizedContact.phone}.`);
+      if (mode === 'signUp' && !data.session) {
+        setMessage(`Account created. Confirm ${normalizedContact.email ? 'your email' : 'your phone'} before signing in.`);
+        setMode('signIn');
+      }
     } catch (error) {
       setMessage(authError(error));
     } finally {
@@ -243,55 +242,59 @@ function AuthScreen() {
     }
   }
 
-  async function verifyCode() {
+  async function recoverPassword() {
     setMessage('');
     const normalizedContact = normalizeContact(contact);
     if (!normalizedContact) {
-      setMessage('Enter a valid email address or phone number.');
-      setCodeSent(false);
-      return;
-    }
-    const token = code.trim();
-    if (!/^\d{6}$/.test(token)) {
-      setMessage('Enter the 6-digit code you received.');
+      setMessage('Enter the email address or phone number on your account.');
       return;
     }
 
     setBusy(true);
+    try {
+      if (normalizedContact.email) {
+        const { error } = await supabase.auth.resetPasswordForEmail(normalizedContact.email, {
+          redirectTo: 'pgmanager://auth/reset'
+        });
+        if (error) throw error;
+        setMessage('Password reset link sent. Open it on this device to set a new password.');
+      } else {
+        onPasswordResetPending(true);
+        const { error } = await supabase.auth.signInWithOtp({
+          phone: normalizedContact.phone,
+          options: { shouldCreateUser: false }
+        });
+        if (error) throw error;
+        setMode('recoverPhone');
+        setMessage(`Enter the verification code sent to ${normalizedContact.phone}.`);
+      }
+    } catch (error) {
+      onPasswordResetPending(false);
+      setMessage(authError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyPhoneRecovery() {
+    const normalizedContact = normalizeContact(contact);
+    const token = code.trim();
+    if (!normalizedContact?.phone || !/^\d{6}$/.test(token)) {
+      setMessage('Enter the 6-digit code sent to your phone.');
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
     try {
       const { error } = await supabase.auth.verifyOtp({
-        ...normalizedContact,
+        phone: normalizedContact.phone,
         token,
-        type: normalizedContact.email ? 'email' : 'sms'
+        type: 'sms'
       });
       if (error) throw error;
     } catch (error) {
-      setMessage(authError(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function signInWithPassword() {
-    setMessage('');
-    const normalizedContact = normalizeContact(contact);
-    if (!normalizedContact) {
-      setMessage('Enter a valid email address or phone number.');
-      return;
-    }
-    if (!password) {
-      setMessage('Enter your password.');
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        ...normalizedContact,
-        password
-      });
-      if (error) throw error;
-    } catch (error) {
+      onPasswordResetPending(false);
       setMessage(authError(error));
     } finally {
       setBusy(false);
@@ -306,7 +309,9 @@ function AuthScreen() {
           <View style={styles.brandMark}><Text style={styles.brandText}>PG</Text></View>
           <Text style={styles.eyebrow}>PROPERTY OPERATIONS</Text>
           <Text style={styles.title}>PG Manager</Text>
-          <Text style={styles.subtitle}>Sign in or create an account with a one-time code sent to your email or phone.</Text>
+          <Text style={styles.subtitle}>
+            {mode === 'forgot' ? 'Reset your password securely.' : 'Sign in or create an account with your email or phone and password.'}
+          </Text>
           <Card style={styles.formCard}>
             <Field
               label="Email or phone"
@@ -315,7 +320,6 @@ function AuthScreen() {
               onChangeText={(value) => {
                 setContact(value);
                 setMessage('');
-                setCodeSent(false);
                 setCode('');
               }}
               keyboardType="default"
@@ -323,21 +327,20 @@ function AuthScreen() {
               autoCorrect={false}
               required
             />
-            {codeSent && !passwordMode ? (
+            {mode === 'recoverPhone' ? (
               <Field
                 label="6-digit code"
-                placeholder="Enter the code from your message"
+                placeholder="Enter the code sent to your phone"
                 value={code}
                 onChangeText={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setMessage(''); }}
                 keyboardType="number-pad"
                 autoCapitalize="none"
                 required
               />
-            ) : null}
-            {passwordMode ? (
+            ) : mode !== 'forgot' ? (
               <Field
                 label="Password"
-                placeholder="Your password"
+                placeholder={mode === 'signUp' ? 'At least 6 characters' : 'Your password'}
                 value={password}
                 onChangeText={(value) => { setPassword(value); setMessage(''); }}
                 secureTextEntry
@@ -347,31 +350,87 @@ function AuthScreen() {
             ) : null}
             <Notice
               message={message}
-              tone={message.startsWith('Code sent') ? 'success' : 'error'}
+              tone={message.startsWith('Account created') || message.startsWith('Password reset link sent') || message.startsWith('Enter the verification code sent') ? 'success' : 'error'}
             />
             <Button
-              title={busy ? 'Please wait…' : passwordMode ? 'Sign in with password' : codeSent ? 'Verify code' : 'Send sign-in code'}
-              onPress={passwordMode ? signInWithPassword : codeSent ? verifyCode : sendCode}
+              title={busy ? 'Please wait…' : mode === 'forgot' ? 'Send reset link or code' : mode === 'recoverPhone' ? 'Verify code' : mode === 'signUp' ? 'Create account' : 'Sign in'}
+              onPress={mode === 'forgot' ? recoverPassword : mode === 'recoverPhone' ? verifyPhoneRecovery : submitPassword}
               disabled={busy}
             />
-            {!passwordMode && codeSent ? (
-              <Button title="Resend code" onPress={sendCode} secondary disabled={busy} />
+            {mode === 'signIn' ? (
+              <Button title="Forgot password?" onPress={() => { setMode('forgot'); setMessage(''); }} secondary disabled={busy} />
             ) : null}
           </Card>
-          <Text style={styles.caption}>First-time users are registered after verifying their code.</Text>
+          <Text style={styles.caption}>Your password is securely managed by Supabase Auth and is never stored in the app database.</Text>
           <Pressable
             accessibilityRole="button"
             disabled={busy}
             onPress={() => {
-              setPasswordMode(!passwordMode);
-              setCodeSent(false);
+              setMode(mode === 'signUp' || mode === 'recoverPhone' ? 'signIn' : 'signUp');
               setCode('');
               setPassword('');
               setMessage('');
+              onPasswordResetPending(false);
             }}
           >
-            <Text style={styles.link}>{passwordMode ? 'Use a one-time code instead' : 'Use password instead'}</Text>
+            <Text style={styles.link}>
+              {mode === 'signUp' ? 'Already have an account? Sign in' : mode === 'signIn' ? 'New here? Create an account' : 'Back to sign in'}
+            </Text>
           </Pressable>
+          {mode === 'recoverPhone' ? (
+            <Pressable accessibilityRole="button" onPress={recoverPassword} disabled={busy}>
+              <Text style={styles.link}>Resend verification code</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function PasswordResetScreen({ onComplete }) {
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function updatePassword() {
+    setMessage('');
+    if (password.length < 6) {
+      setMessage('Use a password with at least 6 characters.');
+      return;
+    }
+    if (password !== confirmation) {
+      setMessage('The passwords do not match.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      onComplete();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to update your password.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar style="dark" />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.flex}>
+        <ScrollView contentContainerStyle={styles.authPage} keyboardShouldPersistTaps="handled">
+          <Text style={styles.eyebrow}>ACCOUNT SECURITY</Text>
+          <Text style={styles.title}>Set a new password</Text>
+          <Text style={styles.subtitle}>Your verified reset session lets you choose a new password.</Text>
+          <Card style={styles.formCard}>
+            <Field label="New password" value={password} onChangeText={setPassword} secureTextEntry required />
+            <Field label="Confirm new password" value={confirmation} onChangeText={setConfirmation} secureTextEntry required />
+            <Notice message={message} />
+            <Button title={busy ? 'Please wait…' : 'Update password'} onPress={updatePassword} disabled={busy} />
+          </Card>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -1859,6 +1918,7 @@ export default function NativeApp() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [passwordResetPending, setPasswordResetPending] = useState(false);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -1866,8 +1926,30 @@ export default function NativeApp() {
       return undefined;
     }
     let active = true;
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    async function handleAuthUrl(url) {
+      try {
+        const code = new URL(url).searchParams.get('code');
+        if (!code) return;
+        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+        if (exchangeError) throw exchangeError;
+      } catch (linkError) {
+        if (active) setError(linkError instanceof Error ? linkError.message : 'Unable to verify the password reset link.');
+      }
+    }
+
+    const urlListener = Linking.addEventListener('url', ({ url }) => {
+      void handleAuthUrl(url);
+    });
+    Linking.getInitialURL().then((url) => {
+      if (url) return handleAuthUrl(url);
+      return undefined;
+    }).catch((linkError) => {
+      if (active) setError(linkError instanceof Error ? linkError.message : 'Unable to open the password reset link.');
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') setPasswordResetPending(true);
       setSession(nextSession);
       setError('');
       setLoading(false);
@@ -1886,6 +1968,7 @@ export default function NativeApp() {
       });
     return () => {
       active = false;
+      urlListener.remove();
       listener.subscription.unsubscribe();
     };
   }, []);
@@ -1895,6 +1978,7 @@ export default function NativeApp() {
     try {
       const { error: authError } = await supabase.auth.signOut();
       if (authError) setError(authError.message);
+      else setPasswordResetPending(false);
     } catch (signOutError) {
       setError(signOutError instanceof Error ? signOutError.message : 'Unable to sign out.');
     }
@@ -1913,6 +1997,8 @@ export default function NativeApp() {
         </SafeAreaView>
       ) : loading ? (
         <SafeAreaView style={styles.safe}><StatusBar style="dark" /><Loading label="Restoring your account…" /></SafeAreaView>
+      ) : session && passwordResetPending ? (
+        <PasswordResetScreen onComplete={() => setPasswordResetPending(false)} />
       ) : session ? (
         <>
           {error ? <Notice message={error} /> : null}
@@ -1921,7 +2007,7 @@ export default function NativeApp() {
       ) : (
         <>
           {error ? <Notice message={error} /> : null}
-          <AuthScreen />
+          <AuthScreen onPasswordResetPending={setPasswordResetPending} />
         </>
       )}
     </SafeAreaProvider>

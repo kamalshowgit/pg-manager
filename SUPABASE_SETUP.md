@@ -1,15 +1,17 @@
 # Supabase setup
 
-## 1. Configure email and phone sign-in codes
+## 1. Configure email and phone password sign-in
 
-Users enter an email address or phone number, receive a one-time code, and verify it to sign in or create an account. Password sign-in remains available as a fallback.
+Users create accounts and sign in with an email address or phone number plus password. Supabase Auth stores password hashes and manages sessions; the app must never store raw passwords in application tables. Sessions persist securely on device until sign-out.
 
 In **Supabase Dashboard > Authentication > Sign In / Providers**:
 
-- Enable the Email provider and use an email template that includes `{{ .Token }}` so the email contains a six-digit code.
-- Enable the Phone provider and configure an SMS provider (for example Twilio) with an SMS template containing `{{ .Code }}`. Phone sign-in fails while this provider is disabled.
-- Email and phone OTP verify the contact during sign-in. A ten-digit Indian number is normalized to `+91`; users elsewhere should enter their full international number.
-- Configure custom SMTP for reliable production email delivery; Supabase's default email service is rate-limited.
+- Enable Email and disable **Confirm email** if new email accounts should sign in immediately. If confirmation is left enabled, users must confirm before first password sign-in.
+- Enable Phone and configure an SMS provider. Phone signup/verification cannot work while the provider is disabled; keeping phone confirmation enabled verifies ownership before first sign-in.
+- A ten-digit Indian number is normalized to `+91`; users elsewhere should enter their full international number.
+- Configure custom SMTP for reliable production email and password-reset delivery; Supabase's default email service is rate-limited.
+- Add `pgmanager://auth/reset` to **Authentication > URL Configuration > Redirect URLs**. The app uses this verified recovery link to let a signed-in user set a new password.
+- Existing accounts created earlier through one-time-code sign-in may not yet have a password. Use **Forgot password?** once to set one.
 
 Invitation codes remain one-time and should be shared securely.
 
@@ -59,7 +61,7 @@ npx eas-cli login
 
 In **Expo Dashboard > Project > Environment variables**, add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to both the `preview` and `production` environments. The local `.env` file is not uploaded to EAS builds. These are client-side values; never add a Supabase `service_role` key.
 
-Create an installable Android preview build:
+Create a new installable Android build after changing the app scheme, since URL schemes are native configuration and cannot be added by an OTA update:
 
 ```bash
 npx eas-cli build --profile preview --platform android
